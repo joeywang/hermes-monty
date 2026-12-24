@@ -1,5 +1,5 @@
 name: hermes-monty
-version: 0.1.0
+version: 0.2.0
 description: Restricted JSON transformations with optional read-only GitHub CI snapshots
 provides:
   tools: [monty_eval]

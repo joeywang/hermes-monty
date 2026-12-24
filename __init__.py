@@ -12,7 +12,10 @@ SLOT = threading.BoundedSemaphore(1)
 QUERY = """query($owner:String!, $name:String!) {
   repository(owner:$owner, name:$name) {
     pullRequests(first:20, states:OPEN, orderBy:{field:CREATED_AT,direction:DESC}) {
-      nodes { number commits(last:1) { nodes { commit { statusCheckRollup { state } } } } }
+      nodes { number commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:10) {
+          pageInfo { hasNextPage }
+          nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } }
+        } } } } } }
     }
   }
 }"""
@@ -30,7 +33,18 @@ def snapshot(repo):
     rows = []
     for pr in obj['data']['repository']['pullRequests']['nodes']:
         rollup = pr['commits']['nodes'][0]['commit']['statusCheckRollup']
-        rows.append({'number': int(pr['number']), 'ci': rollup['state'] if rollup else 'UNKNOWN'})
+        contexts = rollup['contexts'] if rollup else None
+        failed = []
+        truncated = False
+        if contexts:
+            truncated = contexts['pageInfo']['hasNextPage']
+            for check in contexts['nodes']:
+                if (check.get('conclusion') or check.get('state')) in ('FAILURE', 'ERROR', 'TIMED_OUT'):
+                    name = check.get('name') or check.get('context') or 'unknown'
+                    truncated = truncated or len(name) > 80
+                    failed.append(name[:80])
+        rows.append({'number': int(pr['number']), 'ci': rollup['state'] if rollup else 'UNKNOWN',
+                     'failed_checks': failed, 'checks_truncated': truncated})
     return rows
 
 
@@ -65,7 +79,7 @@ def register(ctx):
     ctx.register_tool(name='monty_eval', toolset='monty', handler=handle,
                       check_fn=PYTHON.is_file, schema={
         'name': 'monty_eval',
-        'description': 'Evaluate restricted Python in Monty. Last expression returns JSON. Inputs: data and prs (newest 20 open GitHub PRs with number and uppercase ci, only for an allowed repo). No shell, files or external calls.',
+        'description': 'Evaluate restricted Python in Monty. Last expression returns JSON. Inputs: data and prs (newest 20 open GitHub PRs with number, uppercase ci, failed_checks and checks_truncated, only for an allowed repo). No shell, files or external calls.',
         'parameters': {'type': 'object', 'required': ['code'], 'additionalProperties': False,
                        'properties': {'code': {'type': 'string', 'maxLength': 8192},
                                       'data': {'description': 'Optional JSON value'},

@@ -18,4 +18,20 @@ with tempfile.TemporaryDirectory() as d:
         assert 'error' in call(code), code
     assert 'error' in call('prs', repo='pydantic/monty')
     assert call('1+1') == {'result':2}
+    import subprocess
+    from unittest.mock import patch
+    real_run = subprocess.run
+    checks = [{'name':'lint','conclusion':'FAILURE'}, {'context':'legacy','state':'ERROR'},
+              {'name':'ok','conclusion':'SUCCESS'}]
+    rollup = {'state':'FAILURE','contexts':{'nodes':checks,'pageInfo':{'hasNextPage':True}}}
+    pr = {'number':1,'commits':{'nodes':[{'commit':{'statusCheckRollup':rollup}}]}}
+    fixture = {'data':{'repository':{'pullRequests':{'nodes':[pr]}}}}
+    def run(cmd, **kw):
+        if cmd[0] == 'gh':
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(fixture).encode())
+        return real_run(cmd, **kw)
+    with patch.dict(os.environ, {'MONTY_REPOS':'example/demo'}), patch('subprocess.run', run):
+        result = call('prs', repo='example/demo')
+        assert result == {'result':[{'number':1,'ci':'FAILURE',
+                                    'failed_checks':['lint','legacy'],'checks_truncated':True}]}, result
     print('PASS Hermes discovery, filtering, restrictions, recovery')
