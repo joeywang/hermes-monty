@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out Hermes Agent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ccf7a54a5d3160e92fe5323267afe8e1a9c9337e
+          path: hermes-agent
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+
+      - name: Install Hermes and the isolated Monty worker
+        run: |
+          uv sync --directory hermes-agent --python 3.14 --frozen --no-dev
+          uv venv --python 3.14 .venv
+          uv pip install --python .venv/bin/python --only-binary :all: -r requirements.txt
+
+      - name: Run plugin integration tests
+        run: PYTHONPATH=hermes-agent hermes-agent/.venv/bin/python test.py
