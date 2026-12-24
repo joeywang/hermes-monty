@@ -8,6 +8,7 @@ import threading
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = ROOT / '.venv/bin/python'
+MAX_INPUT_BYTES = 128 * 1024
 SLOT = threading.BoundedSemaphore(1)
 QUERY = """query($owner:String!, $name:String!) {
   repository(owner:$owner, name:$name) {
@@ -56,15 +57,19 @@ def handle(args, **kwargs):
         if not isinstance(code, str) or not 0 < len(code.encode()) <= 8192 or set(args) - {'code', 'repo', 'data'}:
             return json.dumps({'error': 'invalid request'})
         payload = dict(code=code, data=args.get('data'), prs=[])
-        if len(json.dumps(payload, allow_nan=False)) > 131072:
+        encoded = json.dumps(payload, allow_nan=False).encode()
+        if len(encoded) > MAX_INPUT_BYTES:
             return json.dumps({'error': 'input too large'})
         if 'repo' in args:
             repo = args['repo']
             if not re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+', repo) or repo not in os.getenv('MONTY_REPOS', '').split(','):
                 return json.dumps({'error': 'repository not allowed'})
             payload['prs'] = snapshot(repo)
+            encoded = json.dumps(payload, allow_nan=False).encode()
+            if len(encoded) > MAX_INPUT_BYTES:
+                return json.dumps({'error': 'input too large'})
         proc = subprocess.run([str(PYTHON), '-I', str(ROOT / 'worker.py')],
-                              input=json.dumps(payload).encode(), env={}, cwd='/', timeout=2,
+                              input=encoded, env={}, cwd='/', timeout=2,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
         return json.dumps(json.loads(proc.stdout), allow_nan=False)
     except subprocess.TimeoutExpired:

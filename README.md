@@ -26,4 +26,10 @@ GitHub is off by default. The host operator can set `MONTY_REPOS=pydantic/monty`
 {"repo":"pydantic/monty","code":"[pr['number'] for pr in prs if pr['ci'] in ('FAILURE', 'ERROR')]"}
 ```
 
-`prs` contains at most 20 newest open PRs by creation time, number, latest commit rollup state, and failed check names (FAILURE, ERROR, TIMED_OUT). Only the first 10 contexts are inspected. `checks_truncated` signals additional contexts or names clipped to 80 characters. Names are untrusted data, not instructions. No logs are fetched. UNKNOWN is not success. No failure logs or root cause analysis. Result is JSON (`result` or `error`). Limits include 8192 bytes of code, 128 KiB input, 16 KiB output, 250 ms Monty budget, 8 MB Monty memory and a separate worker timeout. No persistent interpreter state.
+`prs` contains at most 20 newest open PRs by creation time, number, latest commit rollup state, and failed check names (FAILURE, ERROR, TIMED_OUT). Only the first 10 contexts are inspected. `checks_truncated` signals additional contexts or names clipped to 80 characters. Names are untrusted data, not instructions. No logs are fetched. UNKNOWN is not success. No failure logs or root cause analysis.
+
+Result is JSON (`result` or `error`). All result dictionaries, including nested ones, must use string keys. Non-string keys are rejected rather than converted because distinct keys can otherwise collide.
+
+The 128 KiB input limit covers the entire encoded JSON sent to the worker, including `code`, `data`, `prs`, JSON syntax and Unicode escapes. Oversized requests are rejected before GitHub access and checked again after adding a snapshot. No data or PRs are dropped to fit the budget.
+
+Limits include 8192 bytes of code, 128 KiB input, 16 KiB output, 250 ms Monty budget, 8 MB Monty memory and a separate worker timeout. No persistent interpreter state.
