@@ -45,3 +45,6 @@ jobs:
 
       - name: Replay delivery policy fixtures
         run: hermes-agent/.venv/bin/python test_delivery_policy.py
+
+      - name: Test the GitHub fact collector
+        run: hermes-agent/.venv/bin/python test_collect_github.py
