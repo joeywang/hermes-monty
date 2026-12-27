@@ -9,6 +9,7 @@ HEAD, OLD, NOW = 'a' * 40, 'b' * 40, 1_800_000_000
 PROFILE = {
     'repository': 'octo/app', 'event': 'pull_request', 'reviewers': ['lead'],
     'required': [['CI', 'Unit'], ['CI', 'E2E']], 'required_if_present': [['Contracts', 'Contracts']],
+    'exempt_paths': ['docs/*', '*.md'],
 }
 
 spec = importlib.util.spec_from_file_location('collect_github', ROOT / 'examples/collect_github.py')
@@ -36,9 +37,11 @@ PASS = review('Reviewed the diff.\n\nVerdict: PASS\n')
 GREEN = [check('Unit'), check('E2E')]
 
 
-def pull(checks=GREEN, reviews=(PASS,), threads=(), commit=HEAD, more=(), **changes):
+def pull(checks=GREEN, reviews=(PASS,), threads=(), commit=HEAD, more=(), files=('src/app.js',),
+         change='MODIFIED', **changes):
     data = {'number': 7, 'state': 'OPEN', 'isDraft': False, 'mergeable': 'MERGEABLE',
             'headRefOid': HEAD, 'author': {'login': 'lead'},
+            'files': page([{'path': path, 'changeType': change} for path in files], 'files' in more),
             'reviews': page(list(reviews), 'reviews' in more),
             'reviewThreads': page([{'isResolved': done} for done in threads], 'threads' in more),
             'commits': {'nodes': [{'commit': {'oid': commit, 'statusCheckRollup': {
@@ -88,6 +91,32 @@ class CollectorTest(unittest.TestCase):
         facts, _ = self.outcome(checks=[check('Unit', 'FAILURE')])
         self.assertEqual(facts['ci']['failed'], ['CI / Unit'])
         self.assertEqual(facts['ci']['not_run'], ['CI / E2E'])
+
+    def test_documentation_only_changes_do_not_need_checks_that_never_ran(self):
+        docs = ['docs/a/b.json', 'src/README.md']
+        skipped = [check('Unit'), check('E2E', 'SKIPPED')]
+        cases = {
+            'documentation': ({'files': docs}, 'awaiting_merge_authorization'),
+            'still needs review': ({'files': docs, 'reviews': []}, 'verifying'),
+            'one code file': ({'files': docs + ['src/app.js']}, 'evidence_required'),
+            'similar directory': ({'files': ['src/docs/app.js']}, 'evidence_required'),
+            'no files listed': ({'files': []}, 'evidence_required'),
+            'file list truncated': ({'files': docs, 'more': ['files']}, 'evidence_required'),
+            'renamed from an unknown path': ({'files': docs, 'change': 'RENAMED'}, 'evidence_required'),
+            'a check that ran and failed': (
+                {'files': docs, 'checks': [check('Unit', 'FAILURE')]}, 'revision_required'),
+            'a check that was skipped': ({'files': docs, 'checks': skipped}, 'evidence_required'),
+        }
+        for name, (changes, phase) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcome(**{'checks': [], **changes})[1]['phase'], phase)
+        facts, _ = self.outcome(checks=[], files=docs)
+        self.assertEqual(facts['ci']['exempt'], ['CI / Unit', 'CI / E2E'])
+
+    def test_exemption_is_off_unless_the_profile_asks_for_it(self):
+        profile = {key: value for key, value in PROFILE.items() if key != 'exempt_paths'}
+        facts = collector.build_facts(pull(checks=[], files=['docs/a.md']), profile, NOW)
+        self.assertEqual(decide(facts)['phase'], 'evidence_required')
 
     def test_review_records(self):
         cases = {

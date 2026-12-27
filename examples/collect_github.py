@@ -2,6 +2,7 @@
 
 Usage: collect_github.py PROFILE.json [PR_NUMBER ...]   (default: open pull requests)
 """
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ import sys
 import time
 
 FIELDS = '''number state isDraft mergeable headRefOid
+files(first: 100) { pageInfo { hasNextPage } nodes { path changeType } }
 reviews(first: 100) { pageInfo { hasNextPage }
   nodes { state body authorAssociation author { login } commit { oid } } }
 reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }
@@ -26,7 +28,15 @@ VERDICTS = {'PASS': 'approved', 'PASS_WITH_NOTES': 'approved',
 VERDICT_LINE = re.compile(r'^[ \t*_#`]*verdict\b[ \t*_`]*:(.*)$', re.IGNORECASE | re.MULTILINE)
 
 
-def ci_facts(commit, profile):
+def only_exempt_paths(files, profile):
+    # A rename reports only its new path, so it could hide a code change.
+    return bool(files['nodes']) and not files['pageInfo']['hasNextPage'] and all(
+        item['changeType'] != 'RENAMED'
+        and any(fnmatchcase(item['path'], pattern) for pattern in profile.get('exempt_paths', []))
+        for item in files['nodes'])
+
+
+def ci_facts(commit, profile, exempted):
     contexts = (commit.get('statusCheckRollup') or {}).get('contexts') or {'nodes': [], 'pageInfo': {}}
     latest, running = {}, set()
     for item in contexts['nodes']:
@@ -43,12 +53,12 @@ def ci_facts(commit, profile):
 
     wanted = [tuple(key) for key in profile['required']]
     wanted += [tuple(key) for key in profile['required_if_present'] if tuple(key) in latest]
-    failed, pending, not_run = [], [], []
+    failed, pending, not_run, exempt = [], [], [], []
     for key in wanted:
         item = latest.get(key)
         label = ' / '.join(key)
         if item is None:
-            (pending if key[0] in running else not_run).append(label)
+            (pending if key[0] in running else exempt if exempted else not_run).append(label)
         elif item['status'] != 'COMPLETED':
             pending.append(label)
         elif item['conclusion'] in FAILED:
@@ -56,7 +66,7 @@ def ci_facts(commit, profile):
         elif item['conclusion'] != 'SUCCESS':  # skipped and cancelled checks prove nothing
             not_run.append(label)
     return {'status': 'failure' if failed else 'pending' if pending else 'success',
-            'head_sha': commit['oid'], 'failed': failed, 'pending': pending, 'not_run': not_run,
+            'head_sha': commit['oid'], 'failed': failed, 'pending': pending, 'not_run': not_run, 'exempt': exempt,
             'complete': not not_run and contexts['pageInfo'].get('hasNextPage') is False}
 
 
@@ -95,7 +105,8 @@ def build_facts(pull, profile, now):
         'policy_version': 1, 'now': now, 'max_age_seconds': 900,
         'pr': {'number': pull['number'], 'state': pull['state'].lower(), 'draft': pull['isDraft'],
                'mergeable': mergeable, 'head_sha': pull['headRefOid']},
-        'ci': ci_facts(pull['commits']['nodes'][0]['commit'], profile),
+        'ci': ci_facts(pull['commits']['nodes'][0]['commit'], profile,
+                       only_exempt_paths(pull['files'], profile)),
         'review': review_facts(pull, profile),
         'merge_authorization': None,  # only a person can supply this
     }

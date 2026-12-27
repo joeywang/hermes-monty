@@ -74,11 +74,13 @@ The profile states what the repository requires, as `[workflow, check]` pairs:
 
 ```json
 {"repository": "octo/app", "event": "pull_request", "reviewers": ["lead"],
- "required": [["CI", "Unit"], ["CI", "E2E"]], "required_if_present": [["Contracts", "Contracts"]]}
+ "required": [["CI", "Unit"], ["CI", "E2E"]], "required_if_present": [["Contracts", "Contracts"]],
+ "exempt_paths": ["docs/*", "*.md"]}
 ```
 
 - Only runs started by `event` count, because a manual run can pass with its tests switched off. The newest run of each check wins.
 - Skipped, cancelled or absent required checks are listed in `ci.not_run` and never count as passed. A `required_if_present` check that never started cannot be detected.
+- Optional `exempt_paths` covers repositories whose CI ignores documentation. If every changed file matches, required checks that never started are listed in `ci.exempt` instead of blocking. Checks that did run still count, review is still needed, and renames or a truncated file list disable the exemption. `*` also matches `/`.
 - A review passes on a GitHub approval from a member or collaborator, or on a submitted pull request review by a listed reviewer containing the line `Verdict: PASS` or `Verdict: PASS_WITH_NOTES`. `Verdict: CHANGES_REQUESTED` blocks and `Verdict: INCONCLUSIVE` does not pass. Any other verdict from a listed reviewer is unusable evidence.
 - Reviews count only for the commit GitHub attached them to. Ordinary comments are ignored, and a block stands until a new commit, or until it is edited or dismissed.
 - The collector cannot tell whether a reviewer was independent of the author, especially when both use one account.
