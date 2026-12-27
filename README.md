@@ -33,3 +33,30 @@ Result is JSON (`result` or `error`). All result dictionaries, including nested 
 The 128 KiB input limit covers the entire encoded JSON sent to the worker, including `code`, `data`, `prs`, JSON syntax and Unicode escapes. Oversized requests are rejected before GitHub access and checked again after adding a snapshot. No data or PRs are dropped to fit the budget.
 
 Limits include 8192 bytes of code, 128 KiB input, 16 KiB output, 250 ms Monty budget, 8 MB Monty memory and a separate worker timeout. No persistent interpreter state.
+
+## Delivery policy example
+
+`examples/delivery_policy.py` is a fixed, versioned policy that answers "what happens next?" for one pull request, from open to merge decision, without a model call. Pass the file as `code` and the facts as `data`:
+
+```json
+{"policy_version": 1, "now": 1800000000, "max_age_seconds": 900,
+ "pr": {"number": 7, "state": "open", "draft": false, "mergeable": "clean", "head_sha": "abc", "observed_at": 1799999990},
+ "ci": {"status": "pending", "head_sha": "abc", "complete": true, "failed": [], "observed_at": 1799999990},
+ "review": {"status": "approved", "head_sha": "abc", "complete": true, "unresolved": 0, "observed_at": 1799999990},
+ "merge_authorization": null}
+```
+
+```json
+{"policy_version": 1, "head_sha": "abc", "phase": "verifying", "next_actions": ["wait_for_ci"],
+ "owner": "external", "reasons": ["ci_pending"], "missing_evidence": []}
+```
+
+Accepted values: PR `state` open, merged or closed; `mergeable` clean or conflicting; CI `status` success, failure or pending; review `status` approved, changes_requested or pending. Times are integer epoch seconds. `merge_authorization` is null or `{"head_sha": "..."}`.
+
+The host must gather these facts; the built-in `prs` snapshot is not sufficient. Set `ci.complete` only when every required check is known, and `review.complete` only when all reviews and threads were read. Missing, stale, truncated or wrong-commit evidence yields `refresh_evidence`. A failure already seen on the current commit still yields `revise`.
+
+The result is advice. The policy cannot authenticate its input, and `merge` means only that the host supplied an authorization for this exact commit. The host must recheck before acting. Deployment is out of scope.
+
+```sh
+python3 test_delivery_policy.py
+```

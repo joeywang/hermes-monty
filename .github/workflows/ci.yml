@@ -42,3 +42,6 @@ jobs:
 
       - name: Run plugin integration tests
         run: PYTHONPATH=hermes-agent hermes-agent/.venv/bin/python test.py
+
+      - name: Replay delivery policy fixtures
+        run: hermes-agent/.venv/bin/python test_delivery_policy.py
