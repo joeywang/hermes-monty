@@ -53,10 +53,36 @@ Limits include 8192 bytes of code, 128 KiB input, 16 KiB output, 250 ms Monty bu
 
 Accepted values: PR `state` open, merged or closed; `mergeable` clean or conflicting; CI `status` success, failure or pending; review `status` approved, changes_requested or pending. Times are integer epoch seconds. `merge_authorization` is null or `{"head_sha": "..."}`.
 
-The host must gather these facts; the built-in `prs` snapshot is not sufficient. Set `ci.complete` only when every required check is known, and `review.complete` only when all reviews and threads were read. Missing, stale, truncated or wrong-commit evidence yields `refresh_evidence`. A failure already seen on the current commit still yields `revise`.
+The host must gather these facts; the built-in `prs` snapshot is not sufficient. See the collector below. Set `ci.complete` only when every required check is known, and `review.complete` only when all reviews and threads were read. Missing, stale, truncated or wrong-commit evidence yields `refresh_evidence`. A failure already seen on the current commit still yields `revise`.
 
 The result is advice. The policy cannot authenticate its input, and `merge` means only that the host supplied an authorization for this exact commit. The host must recheck before acting. Deployment is out of scope.
 
 ```sh
 python3 test_delivery_policy.py
+```
+
+### Collecting the facts from GitHub
+
+`examples/collect_github.py` reads pull requests through the `gh` CLI and prints one JSON line each, with the decision and the facts behind it. It runs the policy directly in the host, only reads from GitHub, and always leaves `merge_authorization` null.
+
+```sh
+python3 examples/collect_github.py profile.json        # every open pull request
+python3 examples/collect_github.py profile.json 7 12   # selected ones
+```
+
+The profile states what the repository requires, as `[workflow, check]` pairs:
+
+```json
+{"repository": "octo/app", "event": "pull_request", "reviewers": ["lead"],
+ "required": [["CI", "Unit"], ["CI", "E2E"]], "required_if_present": [["Contracts", "Contracts"]]}
+```
+
+- Only runs started by `event` count, because a manual run can pass with its tests switched off. The newest run of each check wins.
+- Skipped, cancelled or absent required checks are listed in `ci.not_run` and never count as passed. A `required_if_present` check that never started cannot be detected.
+- A review passes on a GitHub approval from a member or collaborator, or on a submitted pull request review by a listed reviewer containing the line `Verdict: PASS` or `Verdict: PASS_WITH_NOTES`. `Verdict: CHANGES_REQUESTED` blocks and `Verdict: INCONCLUSIVE` does not pass. Any other verdict from a listed reviewer is unusable evidence.
+- Reviews count only for the commit GitHub attached them to. Ordinary comments are ignored, and a block stands until a new commit, or until it is edited or dismissed.
+- The collector cannot tell whether a reviewer was independent of the author, especially when both use one account.
+
+```sh
+python3 test_collect_github.py
 ```
